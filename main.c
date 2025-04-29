@@ -17,7 +17,8 @@ typedef uint32_t ESCallbackId;
 
 struct UserData {
 	GLuint	programObject;
-	GLuint	vboId;
+	GLuint	vboId_vertex;
+	GLuint	vboId_texCoor;
 	GLuint	vaoId;
 	GLint	samplerLoc;
 	GLuint	textureId;
@@ -143,14 +144,41 @@ GLboolean esCreateWindow (ESContext *esContext, GLint width, GLint height, GLuin
 	return GL_TRUE;
 }
 
-GLuint LoadShader (GLenum type, const char *shaderSrc)
+char *LoadShaderSrc(const char *filename)
+{
+	FILE *file = fopen(filename, "rb");
+	if (!file) {
+		printf("**ERROR: failed to open the shader source %s, please check the file again.**\n", filename);
+		return NULL;
+	}
+
+	fseek(file, 0, SEEK_END);
+	long sz = ftell(file);
+	fseek(file, 0, SEEK_SET);
+
+	char *src = (char *)malloc(sz + 1);
+	if (!src) {
+		printf("**ERROR: failed to allocate mem for shader %s.\n**", filename);
+		fclose(file);
+		return NULL;
+	}
+
+	fread(src, 1, sz, file);
+	src[sz] = '\0';
+	fclose(file);
+
+	return src;
+}
+
+GLuint LoadShader (GLenum type, const char *filename)
 {
 	GLuint shader;
 	GLint compiled;
+	const char *shaderSrc = LoadShaderSrc(filename);
 
 	shader = glCreateShader(type);
 
-	if (shader == 0)
+	if (shader == 0 || !shaderSrc)
 		return 0;
 
 	glShaderSource(shader, 1, &shaderSrc, NULL);
@@ -182,15 +210,23 @@ GLuint CreateTexture2D()
 {
 	GLuint textureId;
 
-	GLubyte pixels[] = {255, 255, 0};
+	GLubyte pixels[] = {
+				255, 0, 0,
+				0, 255, 0,
+				0, 0, 255
+			   };
+
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 
 	glGenTextures(1, &textureId);
 	glBindTexture(GL_TEXTURE_2D, textureId);
 
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 1, 1, 0, GL_RGB, GL_UNSIGNED_BYTE, pixels);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 1, 3, 0, GL_RGB, GL_UNSIGNED_BYTE, pixels);
 
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
 	return textureId;
 }
@@ -198,34 +234,14 @@ GLuint CreateTexture2D()
 int Init (ESContext *esContext)
 {
 	struct UserData *userData = esContext->userData;
-	char vertexShaderStr[] = 
-		"#version 320 es				\n"
-		"layout(location = 0) in vec4 a_Position;	\n"
-		"layout(location = 1) in vec2 a_texCoord;	\n"
-		"out vec2 v_texCoord;				\n"
-		"void main()					\n"
-		"{						\n"
-		"  gl_Position = a_Position;			\n"
-		"  v_texCoord = a_texCoord;			\n"
-		"}						\n";
-	char fragmentShaderStr[] = 
-		"#version 320 es				\n"
-		"precision mediump float;			\n"
-		"in vec2 v_texCoord;				\n"
-		"layout(location = 0) out vec4 outColor;	\n"
-		"uniform sampler2D s_texture;			\n"
-		"void main()					\n"
-		"{						\n"
-		"  outColor = texture(s_texture, v_texCoord);	\n"
-		"}						\n";
 
 	GLuint vertexShader;
 	GLuint fragmentShader;
 	GLuint programObject;
 	GLint linked;
 
-	vertexShader = LoadShader(GL_VERTEX_SHADER, vertexShaderStr);
-	fragmentShader = LoadShader(GL_FRAGMENT_SHADER, fragmentShaderStr);
+	vertexShader = LoadShader(GL_VERTEX_SHADER, "shader.vs");
+	fragmentShader = LoadShader(GL_FRAGMENT_SHADER, "shader.fs");
 
 	printf("\t\tShaders compiled success\n");
 	programObject = glCreateProgram();
@@ -286,15 +302,23 @@ void bindPrimitivesWithVAO(ESContext *esContext, GLfloat *vtxData)
 {
 	struct UserData *userData = esContext->userData;
 
-	glGenBuffers(1, &userData->vboId);
-	glBindBuffer(GL_ARRAY_BUFFER, userData->vboId);
-	glBufferData(GL_ARRAY_BUFFER, sizeof(GLfloat) * 3 * 3, vtxData, GL_STATIC_DRAW);
+	glGenBuffers(1, &userData->vboId_vertex);
+	glGenBuffers(1, &userData->vboId_texCoor);
+	glBindBuffer(GL_ARRAY_BUFFER, userData->vboId_vertex);
+	glBufferData(GL_ARRAY_BUFFER, sizeof(GLfloat) * 5 * 4, vtxData, GL_STATIC_DRAW);
+	glBindBuffer(GL_ARRAY_BUFFER, userData->vboId_texCoor);
+	glBufferData(GL_ARRAY_BUFFER, sizeof(GLfloat) * 5 * 4, vtxData, GL_STATIC_DRAW);
 
 	glGenVertexArrays(1, &userData->vaoId);
 	glBindVertexArray(userData->vaoId);
 	
+	glBindBuffer(GL_ARRAY_BUFFER, userData->vboId_vertex);
 	glEnableVertexAttribArray(0);
-	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, 0);
+	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(GLfloat), 0);
+
+	glBindBuffer(GL_ARRAY_BUFFER, userData->vboId_texCoor);
+	glEnableVertexAttribArray(1);
+	glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(GLfloat), (void *)(3 * sizeof(GLfloat)));
 
 	glBindVertexArray(0);
 }
@@ -302,6 +326,7 @@ void bindPrimitivesWithVAO(ESContext *esContext, GLfloat *vtxData)
 void Draw(ESContext *esContext)
 {
 	struct UserData *userData = esContext->userData;
+	GLushort indices[] = {0, 1, 2, 0, 2, 3};
 
 	glViewport(0, 0, esContext->width, esContext->height);
 
@@ -316,7 +341,8 @@ void Draw(ESContext *esContext)
 
 	glUniform1i(userData->samplerLoc, 0);
 	
-	glDrawArrays(GL_TRIANGLES, 0, 3);
+	//glDrawArrays(GL_TRIANGLES, 0, 3);
+	glDrawElements(GL_TRIANGLE_FAN, 6, GL_UNSIGNED_SHORT, indices);
 
 	glBindVertexArray(0);
 }
@@ -329,16 +355,19 @@ void Shutdown(ESContext *esContext)
 	glDeleteTextures(1, &userData->textureId);
 	glDeleteProgram(userData->programObject);
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
-	glDeleteBuffers(1, &userData->vboId);
+	glDeleteBuffers(1, &userData->vboId_vertex);
+	glDeleteBuffers(1, &userData->vboId_texCoor);
 	glDeleteVertexArrays(1, &userData->vaoId);
 }
 
 void mainLoop(ESContext *esContext)
 {
 	GLfloat vVertices[] = {
-				0.0f, 0.5f, 0.0f,
-				-0.5f, -0.5f, 0.0f,
-				0.5f, -0.5f, 0.0f
+				/*(x, y, z) (s, t)*/
+				 0.1f,  0.1f, 0.0f, 0.5f, 0.167f,
+				-0.1f,  0.1f, 0.0f, 0.5f, 0.5f,
+				-0.1f, -0.1f, 0.0f, 0.5f, 0.5f, 
+				 0.1f, -0.1f, 0.0f, 0.5f, 0.837f
 			      };
 
 	bindPrimitivesWithVAO(esContext, vVertices);
@@ -362,7 +391,7 @@ int main (int argc, char *argv[])
 	esContext->userData = malloc(sizeof(struct UserData));
 
 	printf("\t-EGL create window\n");	
-	if (!esCreateWindow(esContext, 320, 240, ES_WINDOW_RGB))
+	if (!esCreateWindow(esContext, 2560, 1440, ES_WINDOW_RGB))
 		return 1;
 	
 	printf("\t-OpenGL ES link shaders\n");	
