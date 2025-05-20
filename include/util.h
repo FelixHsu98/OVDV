@@ -1,8 +1,8 @@
 #ifndef __UTIL_H__
 #define __UTIL_H__
 
-#include <GLES3/gl3.h>
-#include <EGL/egl.h>
+#include "buffer.h"
+#include "config.h"
 
 #define ES_WINDOW_RGB		0
 #define ES_WINDOW_ALPHA		1
@@ -13,42 +13,75 @@
 
 #define ES_CALLBACK_DRAW	0
 #define ES_CALLBACK_SHUTDOWN	1
+#define ES_CALLBACK_UPDATE_FPS	2
 
 typedef uint32_t ESCallbackId;
 
 struct UserData {
+	/* Use for Camera Image */
 	GLuint	programObject;
 	GLuint	vboId_vertex;
 	GLuint	vboId_texCoor;
 	GLuint	vaoId;
 	GLint	samplerLoc;
 	GLuint	textureId;
+
+	/* Use for FPS */
+	GLuint	fpsObject;
+	GLuint  projectionLoc;
+	GLuint  colorLoc;
+	float	projection[16];	// projection matrix from pixel coord to NDC
+	int	quadsCount;
+	char 	*fpsBuffer;
+};
+
+typedef struct renderQueue RQ;
+struct renderQueue {
+	struct bufferInfo *buf;
+	int oc[4];
 };
 
 typedef struct ESContext ESContext;
 
 struct ESContext {
 	void		*userData;
-	char		*imagePtr;
+	char		*imagePtr; 	// For debug use
+	RQ		*rq;
 	GLint 		width;
 	GLint		height;
 	EGLDisplay	eglDisplay;
 	EGLSurface	eglSurface;
 	EGLContext	eglContext;
+	EGLImageKHR	*eglImages;
 
 	// Callbacks
-	void (*draw)(ESContext *);
+	void (*draw)(ESContext *, int, int, int, int);
 	void (*shutdown)(ESContext *);
 	void (*update)(ESContext *);
 };
 
-/* EGL function prototype */
-GLboolean esCreateWindow (ESContext *esContext, GLint width, GLint height, GLuint flags);
 
-/* GLES function prototype */
-GLuint LoadShader (GLenum type, const char *filename);
-GLuint CreateTexture2D(ESContext *esContext);
-void esRegisterCallback (ESContext *esContext);
-void bindPrimitivesWithVAO(ESContext *esContext, GLfloat *vtxData);
+/* EGL_KHR_image_base extension function */
+typedef EGLImageKHR (*EGLCREATEIMAGEKHR)(EGLDisplay display, EGLContext ctx, EGLenum target, EGLClientBuffer buffer, EGLint *attrList);
+typedef EGLBoolean (*EGLDESTROYIMAGEKHR)(EGLDisplay display, EGLImageKHR image);
+extern EGLCREATEIMAGEKHR eglCreateImageKHR __attribute__((unused));
+extern EGLDESTROYIMAGEKHR eglDestroyImageKHR __attribute__((unused));
+
+/* GL_OES_EGL_image_external function */
+typedef void (*GLEGLIMAGETARGETRENDERBUFFERSTORAGEOES)(GLenum target, GLeglImageOES image);
+extern GLEGLIMAGETARGETRENDERBUFFERSTORAGEOES glEGLImageTargetTexture2DOES __attribute__((unused));
+
+/* EGL core function prototype */
+GLboolean	esCreateWindow (ESContext *esContext, GLint width, GLint height, GLuint flags);
+GLboolean	esCreateImage(ESContext *esContext, struct bufferInfo *buf);
+GLboolean	esDestroyEGL(ESContext * esContext);
+
+/* Primary function for this app */
+ESContext 	*esAllocate();
+int 		esInit (ESContext *esContext);
+void		esRegisterCallback (ESContext *esContext);
+void		esBindPrimitives(ESContext *esContext, GLfloat *vtxData);
+void		esUpdateTexture(ESContext *esContext, struct bufferInfo *buf);
+void 		esFree(ESContext *esContext);
 
 #endif
