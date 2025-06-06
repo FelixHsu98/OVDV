@@ -7,15 +7,23 @@
 
 typedef struct {
 	int devCount;
+	int displayMode;
 	int windowWidth;
 	int windowHeight;
 } Args;
 
 static Args args;
+static int max_camera_id;
+static int max_queue_id;
+static int max_display_id;
 
 /* export var */
 int DEVCOUNT;
+int DISPLAY_MODE;
+int WINDOW_WIDTH = 1920;
+int WINDOW_HEIGHT = 1080;
 const int * const *defaultObjCoord = NULL;
+Routing routing[8];
 
 /* static var */
 static int **objCoord = NULL;
@@ -24,6 +32,8 @@ static void usage(char *name)
 {
 	fprintf(stdout, "Usage: %s [-d]\n", name);
 	fprintf(stdout, "\t-d <camera_count>\tSelect how many cameras would like to show on(1-8, default 4)\n");
+	fprintf(stdout, "\t-D <display_mode>\tSelect the mode showing on(1. Connector 1; 2. Connector 2; 3. Split, default 3)\n");
+	fprintf(stdout, "\t\t\t\tSplit mode only effect on camera count > 4, camera count less than 4 will downgrade to mode 1\n");
 	fprintf(stdout, "\t-h\tShow the usage of ths application\n");
 }
 
@@ -43,9 +53,44 @@ void releaseArgs()
 	free(objCoord);
 }
 
+int lookup_id(int type)
+{
+	static int cur_camera_id = 0;
+	static int cur_queue_id = 0;
+	static int cur_display_id = 0;
+	int ret;
+
+	switch (type) {
+	case CONFIG_CAM_ID:
+		if (cur_camera_id < max_camera_id)
+			ret = cur_camera_id++;
+		else
+			ret = -1;
+		break;
+	case CONFIG_DIS_ID:
+		if (cur_display_id < max_display_id)
+			ret = cur_display_id++;
+		else
+			ret = -1;
+		break;
+	case CONFIG_QUE_ID:
+		if (cur_queue_id < max_queue_id)
+			ret = cur_queue_id++;
+		else
+			ret = -1;
+		break;
+	default:
+		fprintf(stderr, "Warning: Unknown id type\n");
+		ret = -1;
+	};
+
+	return ret;
+}
+
 static void initDefaultOC()
 {
 	const int camCount = args.devCount;
+	const int disMode = args.displayMode;
 	const int ww = args.windowWidth;
 	const int wh = args.windowHeight;
 
@@ -65,39 +110,59 @@ static void initDefaultOC()
 		memset(objCoord[i], 0, 4 * sizeof(int));
 	}
 
-	if (camCount == 1) {
-		objCoord[0][0] = 0;
-		objCoord[0][1] = 0;
-		objCoord[0][2] = ww;
-		objCoord[0][3] = wh;
-	} else if (camCount <= 4) {
-		int w = ww / 2;
-		int h = wh / 2;
-		for (int i = 0; i < camCount; i++) {
-			objCoord[i][0] = (i % 2) * w;
-			objCoord[i][1] = (i / 2) * h;
-			objCoord[i][2] = w;
-			objCoord[i][3] = h;
+	if (disMode == 3) {
+		if (camCount <= 8) {
+			int w = ww / 2;
+			int h = wh / 2;
+			for (int i = 0; i < 4; i++) {
+				objCoord[i][0] = (i % 2) * w;
+				objCoord[i][1] = (1 - i / 2) * h;
+				objCoord[i][2] = w;
+				objCoord[i][3] = h;
+			}
+			for (int i = 4; i < camCount; i++) {
+				objCoord[i][0] = objCoord[i - 4][0];
+				objCoord[i][1] = objCoord[i - 4][1];
+				objCoord[i][2] = objCoord[i - 4][2];
+				objCoord[i][3] = objCoord[i - 4][3];
+			}
 		}
-	} else if (camCount <= 6) {
-		int w = ww / 2;
-		int h = wh / 3;
-		for (int i = 0; i < camCount; i++) {
-			objCoord[i][0] = (i % 2) * w;
-			objCoord[i][1] = (2 - i / 2) * h;
-			objCoord[i][2] = w;
-			objCoord[i][3] = h;
-		}
-	} else if (camCount <= 8) {
-		int w = ww / 2;
-		int h = wh / 4;
-		for (int i = 0; i < camCount; i++) {
-			objCoord[i][0] = (i % 2) * w;
-			objCoord[i][1] = (3 - i / 2) * h;
-			objCoord[i][2] = w;
-			objCoord[i][3] = h;
+	} else {
+		if (camCount == 1) {
+			objCoord[0][0] = 0;
+			objCoord[0][1] = 0;
+			objCoord[0][2] = ww;
+			objCoord[0][3] = wh;
+		} else if (camCount <= 4) {
+			int w = ww / 2;
+			int h = wh / 2;
+			for (int i = 0; i < camCount; i++) {
+				objCoord[i][0] = (i % 2) * w;
+				objCoord[i][1] = (1 - i / 2) * h;
+				objCoord[i][2] = w;
+				objCoord[i][3] = h;
+			}
+		} else if (camCount <= 6) {
+			int w = ww / 3;
+			int h = wh / 2;
+			for (int i = 0; i < camCount; i++) {
+				objCoord[i][0] = (i % 3) * w;
+				objCoord[i][1] = (1 - i / 3) * h;
+				objCoord[i][2] = w;
+				objCoord[i][3] = h;
+			}
+		} else if (camCount <= 8) {
+			int w = ww / 4;
+			int h = wh / 2;
+			for (int i = 0; i < camCount; i++) {
+				objCoord[i][0] = (i % 4) * w;
+				objCoord[i][1] = (1 - i / 4) * h;
+				objCoord[i][2] = w;
+				objCoord[i][3] = h;
+			}
 		}
 	}
+
 
 	defaultObjCoord = (const int * const *)objCoord;
 }
@@ -109,6 +174,8 @@ static void initDefaultArgs()
 
 	if (args.devCount == 0)
 		args.devCount = 4;
+	if ((args.displayMode == 0 || args.displayMode == 3) && args.devCount < 4)
+		args.displayMode = 1;
 	if (args.windowWidth == 0)
 		args.windowWidth = 1920;
 	if (args.windowHeight == 0)
@@ -116,6 +183,25 @@ static void initDefaultArgs()
 
 	initDefaultOC();
 	DEVCOUNT = args.devCount;
+	DISPLAY_MODE = args.displayMode;
+
+	max_camera_id = args.devCount;
+	max_display_id = (args.displayMode == 3)? 2: 1;
+	max_queue_id = (args.displayMode == 3)? 2: 1;
+
+	if (args.displayMode == 3) {
+		for (int i = 0; i < 8; i++) {
+			routing[i].camera_id = i; 
+			routing[i].queue_id = i / 4; 
+			routing[i].display_id = i / 4; 
+		}
+	} else {
+		for (int i = 0; i < 8; i++) {
+			routing[i].camera_id = i; 
+			routing[i].queue_id = 0; 
+			routing[i].display_id = 0; 
+		}
+	}
 
 	system("media-ctl -d /dev/media0 -r");
 	for (int i = 0; i < DEVCOUNT; i++ ) {	
@@ -140,14 +226,14 @@ static void initDefaultArgs()
  * 	argc: Input. Number of argument parsed into this app
  * 	argc: Input. Arguments parsed into this app
  * 	
- * Return: No return
+ * Return: Return 0 if success, else return -1
  */
-void parseArgs(int argc, char *argv[])
+int parseArgs(int argc, char *argv[])
 {
 	int opt;
 
 	memset(&args, 0, sizeof(args));
-	while ((opt = getopt(argc, argv, "d:h")) != -1) {
+	while ((opt = getopt(argc, argv, "d:D:h")) != -1) {
 		switch(opt) {
 		case 'd':
 			args.devCount = atoi(optarg);
@@ -156,12 +242,21 @@ void parseArgs(int argc, char *argv[])
 				fprintf(stderr, "Invalid camera count(1-8): %s, using default value\n", optarg);
 			}
 			break;
+		case 'D':
+			args.displayMode = atoi(optarg);
+			if (args.displayMode < 1 || args.displayMode > 3) {
+				args.displayMode = 0;
+				fprintf(stderr, "Invalid display mode(1-3): %s using default value\n", optarg);
+			}
+			break;
 		case 'h':
 		default:
 			usage(argv[0]);
-			exit(1);
+			return -1;;
 		};
 	}
 
 	initDefaultArgs();
+
+	return 0;
 }

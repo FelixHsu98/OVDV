@@ -5,19 +5,21 @@
 #include <errno.h>
 #include <sys/ioctl.h>
 #include "buffer.h"
+#include "queue.h"
 #include "config.h"
 
 #define V4L2_REQ_DMA	0
 #define V4L2_REQ_MMAP	1
 
 typedef struct devInfo Camera;
-extern Camera *cameras;
 
 struct devInfo {
+	int devId;
 	int fd;	
 	const char *devName;
 	struct bufferInfo info[BUFCOUNT];
 	int oc[4];	// Object coordinate {x, y, w, h} from bottom left
+	RQ *rq;
 };
 
 inline static int xioctl(int fh, long unsigned int request, void *arg)
@@ -31,10 +33,9 @@ inline static int xioctl(int fh, long unsigned int request, void *arg)
 	return ret;
 }
 
-void v4l2_alloc();
-void v4l2_free();
-void v4l2_open(struct devInfo *dev, const char *dev_name);
-void v4l2_close(struct devInfo *dev);
+int v4l2_create(const char *dev_name);
+void v4l2_destroy();
+struct devInfo *v4l2_get_dev_by_id(int dev_id);
 void v4l2_init(struct devInfo *dev, uint32_t width, uint32_t height);
 void v4l2_req_buffer(struct devInfo *dev, int flag);
 void v4l2_rel_buffer(struct devInfo *dev);

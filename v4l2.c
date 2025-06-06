@@ -8,11 +8,10 @@
 #include <linux/videodev2.h>
 #include "utilV4l2.h"
 
-/* extern var */
-Camera *cameras;
+#define MAX_DEV_COUNT 8
+static Camera *cameras[MAX_DEV_COUNT];
 
 #define V4L2_PIX_FMT V4L2_PIX_FMT_Y10
-#define MAX_DEV_COUNT 8
 static enum v4l2_memory st_memory_type;
 
 static struct bufferInfo *v4l2_get_buffer(struct devInfo *dev, const uint32_t index)
@@ -367,7 +366,7 @@ void v4l2_init(struct devInfo *dev, uint32_t width, uint32_t height)
  * 	
  * Return: No return
  */
-void v4l2_open(struct devInfo *dev, const char *dev_name)
+static void v4l2_open(struct devInfo *dev, const char *dev_name)
 {
 	struct stat st;
 	int fd;
@@ -402,40 +401,93 @@ void v4l2_open(struct devInfo *dev, const char *dev_name)
  * 	
  * Return: No return
  */
-void v4l2_close(struct devInfo *dev)
+static void v4l2_close(struct devInfo *dev)
 {
 	int fd = dev->fd;
 	
 	close(fd);
 }
 
+/* Resources management function */
+
+struct devInfo *v4l2_get_dev_by_id(int devId)
+{
+	Camera *dev;
+	int count;
+
+	for (count = 0; count < MAX_DEV_COUNT; count++) {
+		dev = cameras[count];
+		if (devId == dev->devId)
+			break;
+	}
+
+	if (count == MAX_DEV_COUNT)
+		return NULL;
+
+	return dev;
+}
+
+static void v4l2_add_tail(struct devInfo *dev)
+{
+	static int idx = 0;
+	if (dev)
+		cameras[idx++] = dev;
+}
+
+static void v4l2_alloc_id(struct devInfo *dev)
+{
+	int id = -1;
+
+	if (dev)
+		id = lookup_id(CONFIG_CAM_ID);
+
+	dev->devId = id;
+
+	if (id == -1)
+		fprintf(stderr, "WARNING: Invalid camera id for %s\n", dev->devName);	
+}
+
 /* Function Name: v4l2_alloc
  * Description: 
- * 	To create a global scope Camera array for management
+ * 	To create and store a camera to the global scope Camera array for management
  * Parameters:
  * 	No param
  * 	
  * Return: No return
  */
-void v4l2_alloc()
+int v4l2_create(const char *dev_name)
 {
-	cameras = malloc(DEVCOUNT * sizeof(Camera));
-	if (!cameras) {
+	Camera *dev;
+	dev = malloc(sizeof(Camera));
+	if (!dev) {
 		fprintf(stderr, "**ERROR: failed to alloc space for device**\n");
 		exit(1);
 	}
-	memset(cameras, 0, DEVCOUNT * sizeof(Camera));
+	memset(dev, 0, sizeof(Camera));
+
+	v4l2_open(dev, dev_name);
+	v4l2_alloc_id(dev);
+	v4l2_add_tail(dev);
+
+	return dev->devId;
 }
 
-/* Function Name: v4l2_free
+/* Function Name: v4l2_destroy
  * Description: 
- * 	To free the global scope Camera array
+ * 	To release all cameras' buffer and close the devices
  * Parameters:
  * 	No param
  * 	
  * Return: No return
  */
-void v4l2_free()
+void v4l2_destroy()
 {
-	free(cameras);
+	for (int i = 0; i < MAX_DEV_COUNT; i++) {
+		if (!cameras[i])
+			continue;
+
+		v4l2_rel_buffer(cameras[i]);
+		v4l2_close(cameras[i]);
+		cameras[i] = NULL;
+	}
 }

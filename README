@@ -1,0 +1,38 @@
+# Optimization of Video Demostration for V4H2 (OVDV)
+
+## Description
+
+	This app is used to demonstrate the full capabilities of V4H2 display pipeline. Before this app, samples in Renesas' SDK just simply use memory copy from buffer to buffer to render images. This could lead poor efficiency while using multiple cameras as input. In this app, it uses zero-copying feature to parse the images from cameras and renders by GPU in V4H2 to overcome the issue.  These are common option for the display pipline and, thus, should be much more easier porting from one platform to another instead of Renesas' original OSAL.
+
+## Requirements
+
+- **Renesas V4H2 EVK or Carrier board for V4H2 SOM**
+- **LI-AR0231 GMSL2 cameras x8**
+
+## Build
+
+- Copy the folder to the machine
+- run **make** to generate the executable
+- run **make clean** can clean the executable
+
+## Usage
+
+1. Run the default setting (showing CSI0 4 cameras on the DSI0 port)
+	**./OVDV**
+2. Prompt the help message
+	**./OVDV -h**
+3. Specify camera count (counting from /dev/video0, valid range: [0 8])
+	**./OVDV -d <count>**
+4. Specify display port (valid range: [1 3], mode 3 is split mode)
+
+**Example**
+	./OVDV -d 8 -D 3 // showing csi0 4 cameras on port dsi0 and csi1 4 cameras on port dsi1
+
+For more detailed, please refer to the help message of this app
+
+## Notice
+
+The application currently doesn't support specify the camera index. It just simply loop the camera count from /dev/video0 - /dev/videoX
+
+Additionally, it is strongly preferred to set the CMA size to 1000M in the cmdline;otherwise, split mode for 8 cameras may fail during DMA allocation
+

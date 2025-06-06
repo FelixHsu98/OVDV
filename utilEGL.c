@@ -5,8 +5,6 @@
 #include <drm/drm_fourcc.h>
 #include "util.h"
 
-static int imageCount = 0;
-
 /* EGL extension function pointer */
 EGLCREATEIMAGEKHR eglCreateImageKHR;
 EGLDESTROYIMAGEKHR eglDestroyImageKHR;
@@ -53,7 +51,7 @@ GLboolean esCreateImage(ESContext *esContext, struct bufferInfo *buf)
 	}
 
 	buf->eglImage = tmp;
-	esContext->eglImages[imageCount++] = tmp;
+	esContext->eglImages[esContext->imageCount++] = tmp;
 	return GL_TRUE;
 }
 
@@ -74,6 +72,7 @@ GLboolean esCreateWindow(ESContext *esContext, GLint width, GLint height, GLuint
 	EGLint majorVersion;
 	EGLint minorVersion;
 	EGLint contextAttribs[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+	int shift = (DISPLAY_MODE == 2)? 1: 0;
 
 	eglCreateImageKHR = (EGLCREATEIMAGEKHR)eglGetProcAddress("eglCreateImageKHR");
 	eglDestroyImageKHR = (EGLDESTROYIMAGEKHR)eglGetProcAddress("eglDestroyImageKHR");
@@ -84,7 +83,7 @@ GLboolean esCreateWindow(ESContext *esContext, GLint width, GLint height, GLuint
 
 	esContext->width = width;
 	esContext->height = height;
-	esContext->eglDisplay = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+	esContext->eglDisplay = eglGetDisplay((EGLNativeDisplayType)(intptr_t)(esContext->displayId + shift));
 
 	if (esContext->eglDisplay == EGL_NO_DISPLAY)
 		return GL_FALSE;
@@ -144,10 +143,6 @@ GLboolean esCreateWindow(ESContext *esContext, GLint width, GLint height, GLuint
 	if (esContext->eglContext == EGL_NO_CONTEXT)
 		return GL_FALSE;
 
-	//if (!eglMakeCurrent(esContext->eglDisplay, esContext->eglSurface,
-	//		    esContext->eglSurface, esContext->eglContext))
-	//	return GL_FALSE;
-	
 	return GL_TRUE;
 }
 
@@ -164,11 +159,12 @@ GLboolean esDestroyEGL(ESContext *esContext)
 	EGLSurface	eglSurface = esContext->eglSurface;
 	EGLContext	eglContext = esContext->eglContext;
 	EGLImage	*eglImages = esContext->eglImages;
+	int		camera_count = esContext->cameraCount;
 
 	eglMakeCurrent(eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE,
 		       EGL_NO_CONTEXT);
 
-	for (int i = 0; i < DEVCOUNT * BUFCOUNT; i++) {
+	for (int i = 0; i < camera_count * BUFCOUNT; i++) {
 		eglDestroyImageKHR(eglDisplay, eglImages[i]);
 	}
 

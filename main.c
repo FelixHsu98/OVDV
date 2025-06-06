@@ -12,14 +12,8 @@
 #include "tools.h"
 
 pthread_mutex_t mutex;
-pthread_cond_t cond_capture;
-pthread_cond_t cond_render;
 pthread_cond_t cond_terminal;
-static int counter = 0;
-static int MAXCAM;
 static int termination = 0;
-
-static struct renderQueue *rq;
 
 void *captureFunc(void *arg)
 {
@@ -27,9 +21,15 @@ void *captureFunc(void *arg)
 	int ret, failed = 0;
 	int fd = camera->fd;
 	struct bufferInfo *buf;
+	struct queueData data;
 
 	if (!termination)
 		v4l2_start_capturing(camera);
+
+	data.oc[0] = camera->oc[0];
+	data.oc[1] = camera->oc[1];
+	data.oc[2] = camera->oc[2];
+	data.oc[3] = camera->oc[3];
 
 	struct pollfd fds[] = {
 		{.fd = fd, .events = POLLIN},
@@ -37,15 +37,15 @@ void *captureFunc(void *arg)
 
 	while (!termination) {
 		ret = poll(fds, 1, 3000);
-		if (termination)
+		if (termination) {
 			break;
+		}
 		else if (ret == 0) {
 			fprintf(stderr, "**WARNING: No data from %s, prune this camera off**\n", camera->devName);
-			pthread_mutex_lock(&mutex);
-			MAXCAM--;
-			if (counter == MAXCAM)
-				pthread_cond_signal(&cond_render);
-			pthread_mutex_unlock(&mutex);
+			RQResize(camera->rq, -1);
+			if (camera->rq->size == camera->rq->capacity)
+				pthread_cond_signal(&camera->rq->cond_render);
+			pthread_mutex_unlock(camera->rq->lock);
 			failed = 1;
 			break;
 
@@ -57,18 +57,12 @@ void *captureFunc(void *arg)
 			}
 		}
 
-		pthread_mutex_lock(&mutex);
-		rq[counter].buf = buf;
-		rq[counter].oc[0] = camera->oc[0];
-		rq[counter].oc[1] = camera->oc[1];
-		rq[counter].oc[2] = camera->oc[2];
-		rq[counter].oc[3] = camera->oc[3];
-		counter++;
-		if (counter == MAXCAM)
-			pthread_cond_signal(&cond_render);
+		data.buf = buf;
+		if (RQEnqueue(camera->rq, &data))
+			pthread_cond_signal(&camera->rq->cond_render);
 
-		pthread_cond_wait(&cond_capture, &mutex);
-		pthread_mutex_unlock(&mutex);
+		pthread_cond_wait(&camera->rq->cond_capture, camera->rq->lock);
+		pthread_mutex_unlock(camera->rq->lock);
 	
 		v4l2_queue_buffer(camera, buf->index);
 	}
@@ -87,6 +81,7 @@ void *captureFunc(void *arg)
 void *renderFunc(void *arg)
 {
 	ESContext *esContext = (ESContext *)arg;
+	RQ *q = esContext->rq;
 	struct UserData *userData = (struct UserData *)esContext->userData;
 	GLfloat vVertices[] = {
 				/*NDC(x, y, z) Pixel(x_p, y_p)*/
@@ -95,6 +90,7 @@ void *renderFunc(void *arg)
 				-1.0f, -1.0f, 0.0f, 0.0f, 1020.0f, 
 				 1.0f, -1.0f, 0.0f, 1920.0f, 1020.0f
 			      };
+	struct queueData data;
 
 	eglMakeCurrent(esContext->eglDisplay, esContext->eglSurface,
 		       esContext->eglSurface, esContext->eglContext);
@@ -102,16 +98,20 @@ void *renderFunc(void *arg)
 	esBindPrimitives(esContext, vVertices);
 
 	while (!termination) {
-		pthread_mutex_lock(&mutex);
-		while (!termination && counter != MAXCAM)
-			pthread_cond_wait(&cond_render, &mutex);
+		while (!termination && !RQIsFull(q)) {
+			pthread_mutex_lock(q->lock);
+			pthread_cond_wait(&esContext->rq->cond_render, q->lock);
+			pthread_mutex_unlock(q->lock);
+		}
 
 		glClear(GL_COLOR_BUFFER_BIT);
 
-		for (int i = 0; i < counter; i++) {
-			esUpdateTexture(esContext, rq[i].buf);
+		while (!RQIsEmpty(q)) {
+			RQDequeue(q, &data);
+			esUpdateTexture(esContext, data.buf);
 			if (esContext->draw)
-				esContext->draw(esContext, rq[i].oc[0], rq[i].oc[1], rq[i].oc[2], rq[i].oc[3]);
+				esContext->draw(esContext, data.oc[0], data.oc[1], data.oc[2], data.oc[3]);
+			pthread_mutex_unlock(q->lock);
 		}
 
 		calculateFps(&userData->quadsCount, userData->fpsBuffer);
@@ -120,9 +120,10 @@ void *renderFunc(void *arg)
 			esContext->update(esContext);
 
 		eglSwapBuffers(esContext->eglDisplay, esContext->eglSurface);
-		counter = 0;
-		pthread_cond_broadcast(&cond_capture);
-		pthread_mutex_unlock(&mutex);
+
+		pthread_mutex_lock(q->lock);
+		pthread_cond_broadcast(&esContext->rq->cond_capture);
+		pthread_mutex_unlock(q->lock);
 	}
 
 	pthread_exit(NULL);
@@ -144,23 +145,25 @@ static void termination_handler(const int signal)
         }
 
         termination = 1;
-        pthread_cond_broadcast(&cond_capture);
-        pthread_cond_broadcast(&cond_render);
 	pthread_cond_broadcast(&cond_terminal);
+	RQWakeupAll();
 }
 
 int main (int argc, char *argv[])
 {
+	if (parseArgs(argc, argv)) {
+		fprintf(stderr, "**ERROR: There are something wrong while parsing the args**\n");
+		exit(1);
+	}
+
+	const int displayCount = (DISPLAY_MODE == 3)? 2: 1;
+
 	struct sigaction action;
-	pthread_t cameraThread;
-	pthread_t renderThread;
-	ESContext *esContext;
+	pthread_t cameraThread[DEVCOUNT];
+	pthread_t renderThread[displayCount];
 
-	parseArgs(argc, argv);
-
+	// TODO: determine whether this lock is still needed
 	pthread_mutex_init(&mutex, NULL);
-	pthread_cond_init(&cond_capture, NULL);
-	pthread_cond_init(&cond_render, NULL);
 	pthread_cond_init(&cond_terminal, NULL);
 
 	action.sa_handler = termination_handler;
@@ -170,74 +173,85 @@ int main (int argc, char *argv[])
 	set_sigaction(SIGINT, &action);
 	set_sigaction(SIGTERM, &action);
 
-	v4l2_alloc();
-	for (int i = 0; i < DEVCOUNT; i++ ) {	
-		v4l2_open(&cameras[i] ,default_cam_path[i]);
-		v4l2_init(&cameras[i], 1920, 1080);
-		v4l2_req_buffer(&cameras[i], V4L2_REQ_MMAP);
-		v4l2_export_buffer(&cameras[i]);
-		cameras[i].oc[0] = defaultObjCoord[i][0];
-		cameras[i].oc[1] = defaultObjCoord[i][1];
-		cameras[i].oc[2] = defaultObjCoord[i][2];
-		cameras[i].oc[3] = defaultObjCoord[i][3];
+	RQCreate();
+
+	for (int i = 0; i < DEVCOUNT; i++) {	
+		int camera_id = v4l2_create(default_cam_path[i]);
+		Camera *camera = v4l2_get_dev_by_id(camera_id);
+
+		v4l2_init(camera, WINDOW_WIDTH, WINDOW_HEIGHT);
+		v4l2_req_buffer(camera, V4L2_REQ_MMAP);
+		v4l2_export_buffer(camera);
+		camera->oc[0] = defaultObjCoord[i][0];
+		camera->oc[1] = defaultObjCoord[i][1];
+		camera->oc[2] = defaultObjCoord[i][2];
+		camera->oc[3] = defaultObjCoord[i][3];
+
+		camera->rq = RQGetById(routing[camera_id].queue_id);
 	}
 
-	printf("Program start\n");	
-	if (!(esContext = esAllocate()))
-		return 1;
+	for (int i = 0; i < displayCount; i++) {
+		int display_id;
+		int queue_id;
+		Camera *camera;
+		ESContext *ctx;
 
-	printf("\t-Register callback\n");	
-	esRegisterCallback(esContext);
+		if ((display_id = esAllocate()) == -1)
+			goto err_free_resources;
 
-	printf("\t-EGL create window\n");	
-	if (!esCreateWindow(esContext, 1920, 1080, ES_WINDOW_RGB))
-		goto err_free_resources;
+		if (!(ctx = esGetById(display_id)))
+			goto err_free_resources;
 
-	printf("\t-EGL create image\n");
-	for (int i = 0; i < DEVCOUNT; i++) {
-		for (int j = 0; j < BUFCOUNT; j++) {
-			if (!esCreateImage(esContext, &cameras[i].info[j]))
-				goto err_free_resources;
+		esRegisterCallback(ctx);
+		if (!esCreateWindow(ctx, WINDOW_WIDTH, WINDOW_HEIGHT, ES_WINDOW_RGB))
+			goto err_free_resources;
+
+		queue_id = (DISPLAY_MODE == 3)? display_id: 0;
+		ctx->rq = RQGetById(queue_id);
+		for (int j = 0; j < DEVCOUNT; j++) {
+			if (routing[j].display_id != display_id)
+				continue;
+
+			camera = v4l2_get_dev_by_id(routing[j].camera_id);
+			for (int buf_index = 0; buf_index < BUFCOUNT; buf_index++) {
+				esCreateImage(ctx, &camera->info[buf_index]);
+			}
 		}
 	}
 
-	printf("\t-start drawing\n");	
-	MAXCAM = DEVCOUNT;
-	rq = esContext->rq;
-	if (pthread_create(&renderThread, NULL, renderFunc, (void *)esContext))
-		goto err_free_resources;
+	printf("\t-start drawing\n");
+	for (int i = 0; i < displayCount; i++) {
+		ESContext *ctx = esGetById(i);
+		if (pthread_create(&renderThread[i], NULL, renderFunc, (void *)ctx))
+			goto err_free_resources;
+	}
 
 	for (int i = 0; i < DEVCOUNT; i++) {
-		if (pthread_create(&cameraThread, NULL, captureFunc, (void *)&cameras[i]))
+		Camera *camera = v4l2_get_dev_by_id(routing[i].camera_id);
+		if (pthread_create(&cameraThread[i], NULL, captureFunc, (void *)camera))
 			goto err_free_resources;
 	}
 
 	for (int i = 0; i < DEVCOUNT; i++)
-		pthread_join(cameraThread, NULL);
+		pthread_join(cameraThread[i], NULL);
 
-	pthread_join(renderThread, NULL);
+	for (int i = 0; i < displayCount; i++)
+		pthread_join(renderThread[i], NULL);
+	
 
 	printf("\t-Shutdown and deinit\n");
-	esFree(esContext);
 
-	for (int i = 0; i < DEVCOUNT; i++) {
-		v4l2_rel_buffer(&cameras[i]);
-		v4l2_close(&cameras[i]);
-	}
-	v4l2_free();
-
+	esDestroy();
+	v4l2_destroy();
+	RQDestroy();
 	releaseArgs();
 
 	return 0;
 
 err_free_resources:
-	esFree(esContext);
-	for (int i = 0; i < DEVCOUNT; i++) {
-		v4l2_rel_buffer(&cameras[i]);
-		v4l2_close(&cameras[i]);
-	}
-	v4l2_free();
-	
+	esDestroy();
+	v4l2_destroy();
+	RQDestroy();
 	releaseArgs();
 
 	return 1;

@@ -132,10 +132,10 @@ static void quadToTriangle(const int quadsCount, char *quadBuffer, char *triangl
  */
 int calculateFps(int *quadsCount, char *fpsBuffer)
 {
-	static int frame_count = 0;
-	static int start_flag = 0;
-	static struct timespec start;
-	static char quadBuffer[5000];
+	static __thread int frame_count = 0;
+	static __thread int start_flag = 0;
+	static __thread struct timespec start;
+	static __thread char quadBuffer[5000];
 	struct timespec current;
 	double elapsed;
 	char fps_text[64];

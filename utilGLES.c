@@ -1,8 +1,12 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdbool.h>
 #include <string.h>
 #include "util.h"
 #include "tools.h"
+
+#define MAX_ES_NUM	2
+ESContext *esContexts[MAX_ES_NUM];
 
 static GLuint CreateTexture2D(ESContext *esContext) __attribute__((unused));
 
@@ -168,6 +172,8 @@ void esUpdateTexture(ESContext *esContext, struct bufferInfo *buf)
 {
 	struct UserData *userData = esContext->userData;
 	EGLImageKHR eglImage = buf->eglImage;
+	if (!eglImage || eglImage == EGL_NO_IMAGE_KHR)
+		printf("Invalid eglImage\n");
 
 	GLenum err;
 
@@ -219,6 +225,57 @@ void esBindPrimitives(ESContext *esContext, GLfloat *vtxData)
 	glBindVertexArray(0);
 }
 
+/*---------------------------------------------*/
+
+static void esAddTail(ESContext *esContext)
+{
+	static int idx = 0;
+	if (esContext)
+		esContexts[idx++] = esContext;
+}
+
+ESContext *esGetById(int displayId)
+{
+	ESContext *ctx;
+	int count;
+
+	for (count = 0; count < MAX_ES_NUM; count++) {
+		ctx = esContexts[count];
+		if (displayId == ctx->displayId)
+			break;
+	}
+
+	if (count == MAX_ES_NUM)
+		return NULL;
+
+	return ctx;
+}
+
+static void esAllocId(ESContext *esContext)
+{
+	int id = -1;
+	if (esContext) {
+		id = lookup_id(CONFIG_DIS_ID);
+	}
+
+	esContext->displayId = id;
+
+	if (id == -1)
+		fprintf(stderr, "WARNING: Invalid display id\n");	
+}
+
+static int esGetCameraCount(int displayId)
+{
+	int ret = 0;
+
+	for (int i = 0; i < DEVCOUNT; i++) {
+		if (routing[i].display_id == displayId)
+			ret++;
+	}
+
+	return ret;
+}
+
 /* Function Name: esAllocate
  * Description: 
  * 	Allocate space for esContext, userData and imagePtr
@@ -226,14 +283,14 @@ void esBindPrimitives(ESContext *esContext, GLfloat *vtxData)
  * 	No params	
  * Return: Ptr to esContext if success, else NULL
  */
-ESContext *esAllocate()
+int esAllocate()
 {
 	struct UserData *userData;
 
 	ESContext *esContext = (ESContext *)malloc(sizeof(*esContext));
 	if (!esContext) {
 		fprintf(stderr, "**ERROR: Failed to allocate esContext**\n");
-		return NULL;
+		return -1;
 	}
 	memset(esContext, 0, sizeof(*esContext));
 
@@ -242,9 +299,10 @@ ESContext *esAllocate()
 		fprintf(stderr, "**ERROR: Failed to allocate userData**\n");
 		goto error_alloc;
 	}
-	memset(esContext->userData, 0, sizeof(*esContext->userData));
+	memset(esContext->userData, 0, sizeof(struct UserData));
 	userData = esContext->userData;
 
+	// TODO: move out from esContext
 	userData->fpsBuffer = (char *)malloc(sizeof(char) * 5000);
 	if (!userData->fpsBuffer) {
 		fprintf(stderr, "**ERROR: Failed to allocate fpsBuffer**\n");
@@ -252,19 +310,15 @@ ESContext *esAllocate()
 	}
 	memset(userData->fpsBuffer, 0, sizeof(char) * 5000);
 
-	esContext->eglImages = (EGLImage *)malloc(DEVCOUNT * BUFCOUNT * sizeof(EGLImage));
+	esAllocId(esContext);
+	esContext->cameraCount = esGetCameraCount(esContext->displayId);
+
+	esContext->eglImages = (EGLImage *)malloc(esContext->cameraCount * BUFCOUNT * sizeof(EGLImage));
 	if (!esContext->eglImages) {
 		fprintf(stderr, "**ERROR: Failed to allocate eglImages**\n");
 		goto error_alloc;
 	}
-	memset(esContext->eglImages, 0, DEVCOUNT * BUFCOUNT * sizeof(EGLImage));
-
-	esContext->rq = malloc(DEVCOUNT * sizeof(struct renderQueue));
-	if (!esContext->rq) {
-		fprintf(stderr, "**ERROR: failed to allocate space for reneder queue**\n");
-		goto error_alloc;
-	}
-	memset(esContext->rq, 0, DEVCOUNT * sizeof(struct renderQueue));
+	memset(esContext->eglImages, 0, esContext->cameraCount * BUFCOUNT * sizeof(EGLImage));
 
 	//esContext->imagePtr = LoadImage("image.raw");
 	//if (!esContext->imagePtr) {
@@ -272,11 +326,13 @@ ESContext *esAllocate()
 	//	goto error_img;
 	//}
 
-	return esContext;
+	esAddTail(esContext);
+
+	return esContext->displayId;
 
 error_alloc:
 	esFree(esContext);
-	return NULL;
+	return -1;
 }
 
 /* Function Name: esFree
@@ -296,9 +352,6 @@ void esFree(ESContext *esContext)
 	if (esContext->imagePtr)
 		free(esContext->imagePtr);
 
-	if (esContext->rq)
-		free(esContext->rq);
-
 	if (esContext->eglImages)
 		free(esContext->eglImages);
 
@@ -310,6 +363,18 @@ void esFree(ESContext *esContext)
 
 	if (esContext)
 		free(esContext);
+}
+
+void esDestroy()
+{
+	for (int i = 0; i < MAX_ES_NUM; i++) {
+		if (!esContexts[i])
+			continue;
+
+		/* free */
+		esFree(esContexts[i]);
+		esContexts[i] = NULL;
+	}
 }
 
 static int esInitFps (ESContext *esContext)

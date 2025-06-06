@@ -2,6 +2,7 @@
 #define __UTIL_H__
 
 #include "buffer.h"
+#include "queue.h"
 #include "config.h"
 
 #define ES_WINDOW_RGB		0
@@ -30,20 +31,16 @@ struct UserData {
 	GLuint	fpsObject;
 	GLuint  projectionLoc;
 	GLuint  colorLoc;
-	float	projection[16];	// projection matrix from pixel coord to NDC
+	float	projection[16];	// projection matrix from pixel coord to NDC for fps
 	int	quadsCount;
 	char 	*fpsBuffer;
 };
 
-typedef struct renderQueue RQ;
-struct renderQueue {
-	struct bufferInfo *buf;
-	int oc[4];
-};
 
 typedef struct ESContext ESContext;
 
 struct ESContext {
+	GLint		displayId;	// Use to search this ctx
 	void		*userData;
 	char		*imagePtr; 	// For debug use
 	RQ		*rq;
@@ -53,6 +50,8 @@ struct ESContext {
 	EGLSurface	eglSurface;
 	EGLContext	eglContext;
 	EGLImageKHR	*eglImages;
+	int		cameraCount;
+	int		imageCount;
 
 	// Callbacks
 	void (*draw)(ESContext *, int, int, int, int);
@@ -77,11 +76,13 @@ GLboolean	esCreateImage(ESContext *esContext, struct bufferInfo *buf);
 GLboolean	esDestroyEGL(ESContext * esContext);
 
 /* Primary function for this app */
-ESContext 	*esAllocate();
+int 		esAllocate();
+ESContext 	*esGetById(int displayId);
 int 		esInit (ESContext *esContext);
 void		esRegisterCallback (ESContext *esContext);
 void		esBindPrimitives(ESContext *esContext, GLfloat *vtxData);
 void		esUpdateTexture(ESContext *esContext, struct bufferInfo *buf);
 void 		esFree(ESContext *esContext);
+void		esDestroy();
 
 #endif
